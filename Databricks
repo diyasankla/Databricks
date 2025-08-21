@@ -1,0 +1,382 @@
+# Import functions
+
+from pyspark.sql.functions import col, date_format, to_timestamp, create_map, lit, lower, to_date, last_day, month, year, when, datediff, last_day, round, dayofmonth
+
+from itertools import chain
+
+
+
+# Load tables
+
+billing_subscription_df = spark.table('neptune_brsk_isp_core.public.billing_subscription')
+
+billing_services_df = spark.table('neptune_brsk_isp_core.public.services_service')
+
+billing_products_df = spark.table('neptune_brsk_isp_core.public.products_product')
+
+billing_locations_df = spark.table('neptune_brsk_isp_core.public.locations_location')
+
+
+
+# Aliases
+
+svc = billing_services_df.alias("svc")
+
+prd = billing_products_df.alias("prd")
+
+lcn = billing_locations_df.alias("lcn")
+
+
+
+# Join services with products
+
+svc_with_name_df = svc.join(
+
+    prd,
+
+    svc["product_id"] == prd["brsk_id"],
+
+    how="left"
+
+)
+
+
+
+# Join with locations
+
+svc_with_name_df = svc_with_name_df.join(
+
+    lcn,
+
+    svc["location_id"] == lcn["brsk_id"],
+
+    how="left"
+
+)
+
+
+
+# Product name & product code mapping
+
+product_code_mapping = {
+
+    "BetterNet500 Contract": "B2CFTTPN550",
+
+    "Trial BetterNet1000": "B2CFTTPN1000",
+
+    "Trial BetterNet1000 Contract": "B2CFTTPN1000",
+
+    "BetterNet500 Month-to-Month": "B2CFTTPN550",
+
+    "BetterNet1000 Month-to-Month": "B2CFTTPN1000",
+
+    "BetterNet100 Contract": "B2CFTTPN110",
+
+    "BetterNet150 Contract": "B2CFTTPN160",
+
+    "BetterNet100 Month-to-Month": "B2CFTTPN110",
+
+    "BetterNet1000 Contract": "B2CFTTPN1000",
+
+    "BetterNet2000 Month-to-Month": "B2CFTTPN2000",
+
+    "Trial BetterNet100 Contract": "B2CFTTPN110",
+
+    "BetterNet150 Month-to-Month": "B2CFTTPN160",
+
+    "Trial BetterNet500 Contract": "B2CFTTPN550",
+
+    "BetterNet2000 Contract": "B2CFTTPN2000",
+
+    "BetterNet500 Contract + 50Mbps Loyalty": "B2CFTTPN550",
+
+    "BetterNet1000 Free Product": "B2CFTTPN1000",
+
+    "BetterNet100 Contract + 50Mbps Loyalty": "B2CFTTPN110",
+
+    "BetterNet1000Mbps Staff Free": "B2CFTTPN1000",
+
+    "BetterBusiness500": "B2BFTTPN550",
+
+    "BetterBusiness1000": "B2BFTTPN1000",
+
+    "BetterNet100 Free Product": "B2CFTTPN110",
+
+    "BetterBusiness100": "B2BFTTPN110",
+
+    "BrskBusiness200 (B2B)": "B2BFTTPN220",
+
+    "BetterBusiness200": "B2BFTTPN220",
+
+    "BetterBusiness2000": "B2BFTTPN2000",
+
+    "BrskBusiness1000 (B2B)": "B2BFTTPN1000",
+
+    "BrskBusiness2000 (B2B)": "B2BFTTPN2000",
+
+    "BetterBusiness1000 (Old)": "B2BFTTPN1000"
+
+}
+
+
+
+# Product code & price mapping
+
+pricing_table = {
+
+    "B2BFTTPN1000": 16.87,
+
+    "B2BFTTPN110": 12.67,
+
+    "B2BFTTPN1200": 17.50,
+
+    "B2BFTTPN160": 13.34,
+
+    "B2BFTTPN2000": 25.25,
+
+    "B2BFTTPN220": 14.38,
+
+    "B2BFTTPN330": 15.08,
+
+    "B2BFTTPN40": 11.18,
+
+    "B2BFTTPN55": 11.61,
+
+    "B2BFTTPN550": 15.60,
+
+    "B2BFTTPN80": 11.61,
+
+    "B2BFTTPN8000": 50.51,
+
+    "B2CFTTPN1000": 16.87,
+
+    "B2CFTTPN110": 12.67,
+
+    "B2CFTTPN1200": 17.50,
+
+    "B2CFTTPN160": 13.34,
+
+    "B2CFTTPN2000": 25.25,
+
+    "B2CFTTPN220": 14.38,
+
+    "B2CFTTPN330": 15.08,
+
+    "B2CFTTPN40": 11.18,
+
+    "B2CFTTPN55": 11.61,
+
+    "B2CFTTPN550": 15.60,
+
+    "B2CFTTPN80": 11.61,
+
+    "B2CFTTPN8000": 50.51
+
+}
+
+
+
+# Create Spark expressions for mappings
+
+product_code_expr = create_map([lit(x) for x in chain(*product_code_mapping.items())])
+
+price_expr = create_map([lit(x) for x in chain(*pricing_table.items())])
+
+
+
+# Add product_code and price columns
+
+svc_with_name_df = svc_with_name_df.withColumn(
+
+    "product_code",
+
+    product_code_expr[prd["name"]]
+
+).withColumn(
+
+    "price_book",
+
+    price_expr[col("product_code")]
+
+)
+
+
+
+# Add billing_from and billing_to for March 2025
+
+billing_month = "2025-07-01"
+
+svc_with_name_df = svc_with_name_df.withColumn(
+
+    "billing_from", to_date(lit(billing_month))
+
+).withColumn(
+
+    "billing_to", last_day(to_date(lit(billing_month)))
+
+)
+
+
+
+# Calculate days in billing month
+
+days_in_month = dayofmonth(last_day(billing_month_date))
+
+
+
+# Define proration rules
+
+svc_with_name_df = svc_with_name_df.withColumn(
+
+    "prorated_days",
+
+    when(
+
+        # Case 1: Start and end both in billing month ! use (end - start)
+
+        (month(col("start_date")) == month(billing_month_date)) &
+
+        (year(col("start_date")) == year(billing_month_date)) &
+
+        (month(col("end_date")) == month(billing_month_date)) &
+
+        (year(col("end_date")) == year(billing_month_date)),
+
+        datediff(col("end_date"), col("start_date")) + 1
+
+    ).when(
+
+        # Case 2: Only start_date in billing month ! from start to billing_to
+
+        (month(col("start_date")) == month(billing_month_date)) &
+
+        (year(col("start_date")) == year(billing_month_date)),
+
+        datediff(col("billing_to"), col("start_date")) + 1
+
+    ).when(
+
+        # Case 3: Only end_date in billing month ! from billing_from to end
+
+        (month(col("end_date")) == month(billing_month_date)) &
+
+        (year(col("end_date")) == year(billing_month_date)),
+
+        datediff(col("end_date"), col("billing_from")) + 1
+
+    ).otherwise(days_in_month)
+
+)
+
+
+
+# Calculate prorated charge
+
+svc_with_name_df = svc_with_name_df.withColumn(
+
+    "monthly_charge",
+
+    round((col("price_book") / days_in_month) * col("prorated_days"), 2))
+
+
+
+
+
+# Final selection of columns
+
+svc_with_name_df = svc_with_name_df.select(
+
+    svc["brsk_id"],
+
+    svc["status"],
+
+    prd["name"].alias("product_name"),  
+
+    col("product_code"),
+
+    col("price_book"),
+
+    prd["type"].alias("product_type"),
+
+    to_date(to_timestamp(svc["start_date"])).alias("start_date"),
+
+    to_date(to_timestamp(svc["end_date"])).alias("end_date"),
+
+    lcn["street"].alias("street"),
+
+    lcn["town"].alias("town"),
+
+    lcn["geographic_area"].alias("geographic_area"),
+
+    lcn["post_code"].alias("post_code"),
+
+    col("billing_from"),
+
+    col("billing_to"),
+
+    col("monthly_charge")
+
+)
+
+
+
+# Keep all non-SS rows, and only SS rows with end_date in current month
+
+billing_month_date = to_date(lit(billing_month))
+
+
+
+svc_with_name_df = svc_with_name_df.filter(
+
+    (
+
+        lower(col("status")) != "ss"
+
+    ) |
+
+    (
+
+        (lower(col("status")) == "ss") &
+
+        (month(col("end_date")) == month(billing_month_date)) &
+
+        (year(col("end_date")) == year(billing_month_date))
+
+    )
+
+).filter(
+
+    (
+
+        lower(col("status")) != "tn"
+
+    ) |
+
+    (
+
+        (lower(col("status")) == "tn") &
+
+        (month(col("end_date")) == month(billing_month_date)) &
+
+        (year(col("end_date")) == year(billing_month_date))
+
+    )
+
+).filter(lower(col("product_type")) == "br"
+
+).filter(col("start_date") <= col("billing_to")
+
+)
+
+
+
+
+
+
+
+# Display final df
+
+display(svc_with_name_df)
+# MAGIC %md
+
+# MAGIC Billing Data Service ID
